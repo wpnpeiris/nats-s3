@@ -1,7 +1,6 @@
 package s3api
 
 import (
-	"bytes"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -37,16 +36,17 @@ func (s *S3Gateway) CopyObject(w http.ResponseWriter, r *http.Request) {
 	log.Printf("CopyObject from %s/%s to %s/%s", sourceBucket, sourceKey, destBucket, destKey)
 
 	// Get source object
-	sourceObj, sourceData, err := s.client.GetObject(r.Context(), sourceBucket, sourceKey)
+	sourceObj, source, err := s.client.GetObject(r.Context(), sourceBucket, sourceKey)
 	if s.handleObjectError(w, r, err) {
 		return
 	}
+	defer source.Close()
 
 	// Determine metadata handling based on x-amz-metadata-directive
 	contentType, metadata := determineMetadataForCopy(r, sourceObj)
 
 	// Put object at destination (stream with cancellation)
-	destInfo, err := s.client.PutObjectStream(r.Context(), destBucket, destKey, contentType, metadata, bytes.NewReader(sourceData))
+	destInfo, err := s.client.PutObjectStream(r.Context(), destBucket, destKey, contentType, metadata, source)
 	if s.handleObjectError(w, r, err) {
 		return
 	}
@@ -141,10 +141,11 @@ func (s *S3Gateway) Download(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	info, data, err := s.client.GetObject(r.Context(), bucket, key)
+	info, body, err := s.client.GetObject(r.Context(), bucket, key)
 	if s.handleObjectError(w, r, err) {
 		return
 	}
+	defer body.Close()
 
 	// Set common headers
 	if info != nil {
@@ -153,40 +154,36 @@ func (s *S3Gateway) Download(w http.ResponseWriter, r *http.Request) {
 		updateContentTypeHeaders(info, w)
 	}
 
+	size := int(info.Size)
+	start, end, status := 0, size-1, http.StatusOK
+
 	// Check for Range header
-	rangeHeader := r.Header.Get("Range")
-	if rangeHeader != "" {
-		// Parse and handle range request
-		start, end, err := parseRangeHeader(rangeHeader, len(data))
+	if rangeHeader := r.Header.Get("Range"); rangeHeader != "" {
+		start, end, err = parseRangeHeader(rangeHeader, size)
 		if err != nil {
 			// Invalid range - return 416 Range Not Satisfiable
-			w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", len(data)))
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", size))
 			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
 			return
 		}
+		status = http.StatusPartialContent
 
-		// Return partial content
-		rangeData := data[start : end+1]
-		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(data)))
-		w.Header().Set("Content-Length", fmt.Sprintf("%d", len(rangeData)))
-		w.WriteHeader(http.StatusPartialContent)
-
-		_, err = w.Write(rangeData)
-		if err != nil {
-			log.Printf("Error writing range response body for %s/%s: %s", bucket, key, err)
+		// Chunks can only be read in order, so skip to the requested offset.
+		// This happens before any header is sent to still report a failure.
+		if _, err := io.CopyN(io.Discard, body, int64(start)); s.handleObjectError(w, r, err) {
+			return
 		}
-		return
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, size))
 	}
 
-	// No range header - return full content
-	if info != nil {
-		updateContentLength(info, w)
-	}
+	length := int64(end - start + 1)
+	w.Header().Set("Content-Length", strconv.FormatInt(length, 10))
+	w.WriteHeader(status)
 
-	_, err = w.Write(data)
-	if err != nil {
+	// On failure the response stays shorter than its Content-Length, which makes
+	// the server close the connection and lets the client detect the error.
+	if _, err := io.CopyN(w, body, length); err != nil {
 		log.Printf("Error writing response body for %s/%s: %s", bucket, key, err)
-		return
 	}
 }
 

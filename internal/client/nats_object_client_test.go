@@ -3,6 +3,7 @@ package client
 import (
 	"bytes"
 	"context"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -343,6 +344,22 @@ func TestNatsObjectClient_GetObject(t *testing.T) {
 			wantErr:  false,
 			wantData: bytes.Repeat([]byte("a"), 1024*10),
 		},
+		{
+			name:     "get object with several chunks",
+			bucket:   "test-get",
+			key:      "chunks.dat",
+			putData:  bytes.Repeat([]byte("0123456"), 1024*100), // 700KB
+			wantErr:  false,
+			wantData: bytes.Repeat([]byte("0123456"), 1024*100),
+		},
+		{
+			name:     "get empty object",
+			bucket:   "test-get",
+			key:      "empty.txt",
+			putData:  []byte{},
+			wantErr:  false,
+			wantData: []byte{},
+		},
 	}
 
 	oc, cleanup := setupTestClient(t)
@@ -367,7 +384,7 @@ func TestNatsObjectClient_GetObject(t *testing.T) {
 				t.Fatalf("failed to put object: %v", err)
 			}
 
-			info, data, err := oc.GetObject(context.Background(), tt.bucket, tt.key)
+			info, reader, err := oc.GetObject(context.Background(), tt.bucket, tt.key)
 
 			if tt.wantErr {
 				if err == nil {
@@ -384,6 +401,12 @@ func TestNatsObjectClient_GetObject(t *testing.T) {
 			if info == nil {
 				t.Errorf("GetObject() returned nil info")
 				return
+			}
+
+			defer reader.Close()
+			data, err := io.ReadAll(reader)
+			if err != nil {
+				t.Errorf("reading object error = %v", err)
 			}
 
 			if !bytes.Equal(data, tt.wantData) {
