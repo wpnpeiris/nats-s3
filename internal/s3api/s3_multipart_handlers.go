@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/wpnpeiris/nats-s3/internal/client"
+	"github.com/wpnpeiris/nats-s3/internal/logging"
 	"github.com/wpnpeiris/nats-s3/internal/streams"
 )
 
@@ -29,12 +30,24 @@ const (
 
 // InitiateMultipartUpload creates a new multipart upload session for the given
 // bucket and object key, returning UploadId/Bucket/Key in S3-compatible XML.
+// The content type, metadata and tags of the request apply to the final object.
 func (s *S3Gateway) InitiateMultipartUpload(w http.ResponseWriter, r *http.Request) {
 	uploadID := uuid.New().String()
 	bucket := mux.Vars(r)["bucket"]
 	key := mux.Vars(r)["key"]
 
-	err := s.multiPartStore.InitMultipartUpload(r.Context(), bucket, key, uploadID)
+	meta := extractMetadata(r)
+	tagMetadata, err := extractTagMetadataFromRequest(r)
+	if err != nil {
+		logging.Error(s.logger, "msg", "Error processing tags", "err", err)
+		model.WriteErrorResponse(w, r, model.ErrInvalidTag)
+		return
+	}
+	for k, v := range tagMetadata {
+		meta[k] = v
+	}
+
+	err = s.multiPartStore.InitMultipartUpload(r.Context(), bucket, key, uploadID, extractContentType(r), meta)
 	if err != nil {
 		model.WriteErrorResponse(w, r, model.ErrInternalError)
 		return

@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -371,5 +373,104 @@ func TestMultipartUploadPartCancellation(t *testing.T) {
 				t.Fatalf("unexpected error when checking temp part: %v", err)
 			}
 		})
+	}
+}
+
+// A completed multipart upload must carry the same headers as a single PUT.
+func TestMultipartUpload_KeepsContentTypeAndMetadata(t *testing.T) {
+	tests := []struct {
+		name   string
+		header map[string]string
+	}{
+		{"no headers", nil},
+		{"content type", map[string]string{"Content-Type": "video/mp4"}},
+		{"user metadata", map[string]string{
+			"Content-Type":     "video/mp4",
+			"x-amz-meta-title": "holiday",
+			"x-amz-meta-owner": "alice",
+		}},
+		{"tags", map[string]string{"x-amz-tagging": "env=test&team=media"}},
+		{"retention", map[string]string{
+			"x-amz-object-lock-mode":              "GOVERNANCE",
+			"x-amz-object-lock-retain-until-date": "2030-01-01T00:00:00Z",
+		}},
+	}
+
+	s := testutil.StartJSServer(t)
+	defer s.Shutdown()
+	gw, err := NewS3Gateway(logging.NewLogger(logging.Config{Level: "debug"}), s.ClientURL(), 1, nil, nil)
+	if err != nil {
+		t.Fatalf("failed to create S3 gateway: %v", err)
+	}
+	r := mux.NewRouter()
+	gw.RegisterRoutes(r)
+
+	do := func(t *testing.T, method, target, body string, header map[string]string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, target, bytes.NewReader([]byte(body)))
+		for k, v := range header {
+			req.Header.Set(k, v)
+		}
+		rr := httptest.NewRecorder()
+		r.ServeHTTP(rr, req)
+		if rr.Code != 200 {
+			t.Fatalf("%s %s: status %d body=%s", method, target, rr.Code, rr.Body.String())
+		}
+		return rr
+	}
+	do(t, "PUT", "/mpmeta", "", nil)
+
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			single := fmt.Sprintf("/mpmeta/single-%d", i)
+			multi := fmt.Sprintf("/mpmeta/multi-%d", i)
+			do(t, "PUT", single, "part1part2", tt.header)
+
+			var init initResp
+			if err := xml.Unmarshal(do(t, "POST", multi+"?uploads=", "", tt.header).Body.Bytes(), &init); err != nil {
+				t.Fatalf("unmarshal xml failed: %v", err)
+			}
+			for n := 1; n <= 2; n++ {
+				do(t, "PUT", fmt.Sprintf("%s?partNumber=%d&uploadId=%s", multi, n, init.UploadId), fmt.Sprintf("part%d", n), nil)
+			}
+			do(t, "POST", multi+"?uploadId="+init.UploadId,
+				"<CompleteMultipartUpload><Part><PartNumber>1</PartNumber></Part><Part><PartNumber>2</PartNumber></Part></CompleteMultipartUpload>", nil)
+
+			for _, method := range []string{"HEAD", "GET"} {
+				want, got := do(t, method, single, "", nil).Header(), do(t, method, multi, "", nil).Header()
+				want.Del("Last-Modified")
+				got.Del("Last-Modified")
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("%s headers differ from a single PUT:\n got %v\nwant %v", method, got, want)
+				}
+				for k, v := range tt.header {
+					if k != "x-amz-tagging" && got.Get(k) != v {
+						t.Errorf("%s %s = %q, want %q", method, k, got.Get(k), v)
+					}
+				}
+			}
+			if want, got := do(t, "GET", single+"?tagging", "", nil).Body.String(), do(t, "GET", multi+"?tagging", "", nil).Body.String(); len(got) != len(want) {
+				t.Errorf("tags differ from a single PUT:\n got %s\nwant %s", got, want)
+			}
+		})
+	}
+}
+
+func TestInitiateMultipartUpload_InvalidTagging(t *testing.T) {
+	s := testutil.StartJSServer(t)
+	defer s.Shutdown()
+	gw, err := NewS3Gateway(logging.NewLogger(logging.Config{Level: "debug"}), s.ClientURL(), 1, nil, nil)
+	if err != nil {
+		t.Fatalf("failed to create S3 gateway: %v", err)
+	}
+	r := mux.NewRouter()
+	gw.RegisterRoutes(r)
+
+	req := httptest.NewRequest("POST", "/bucket/key?uploads=", nil)
+	req.Header.Set("x-amz-tagging", strings.Repeat("k", 129)+"=too-long")
+	rr := httptest.NewRecorder()
+	r.ServeHTTP(rr, req)
+	if rr.Code != 400 {
+		t.Errorf("status = %d, want 400 body=%s", rr.Code, rr.Body.String())
 	}
 }

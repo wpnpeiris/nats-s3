@@ -27,7 +27,7 @@ NATS-S3 brings S3 API compatibility to NATS JetStream Object Store, enabling exi
 
 - **Bucket & Object Operations** — Supports essential S3 operations, including creating, listing, and deleting buckets, as well as uploading, downloading, copying, listing, and deleting objects.
 
-- **Multipart Uploads** — Supports multipart upload operations for handling large objects, including initiating uploads, uploading individual parts, listing parts, completing uploads, and aborting uploads.
+- **Multipart Uploads** — Supports multipart upload operations for handling large objects, including initiating uploads, uploading individual parts, listing parts, completing uploads, and aborting uploads. The content type, user metadata, and tags given when initiating an upload are stored with the completed object.
 
 - **AWS Signature V4 Authentication** — Secures S3 API requests using AWS Signature Version 4 (SigV4), supporting multiple users through configurable access and secret key credentials.
 

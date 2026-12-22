@@ -151,6 +151,7 @@ func (s *S3Gateway) Download(w http.ResponseWriter, r *http.Request) {
 		updateLastModifiedHeader(info, w)
 		updateETagHeader(info, w)
 		updateContentTypeHeaders(info, w)
+		updateMetadataHeaders(info, w)
 	}
 
 	// Check for Range header
