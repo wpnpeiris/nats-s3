@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/go-kit/log"
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/wpnpeiris/nats-s3/internal/logging"
 )
@@ -29,19 +30,22 @@ type PartMeta struct {
 
 // UploadMeta captures the server-side state of a multipart upload.
 // It includes identifiers (UploadID, Bucket, Key), initiation time (UTC),
-// optional owner, and constraints (minimum part size and max parts).
+// optional owner, constraints (minimum part size and max parts), and the content
+// type and metadata to store with the completed object.
 // The JSON value is persisted in a Key-Value store under a session-specific key.
 // Individual part metadata is stored in separate KV entries to avoid write conflicts.
 // The Parts field is populated on-demand when calling ListParts or CompleteMultipartUpload.
 type UploadMeta struct {
-	UploadID  string           `json:"upload_id"`
-	Bucket    string           `json:"bucket"`
-	Key       string           `json:"key"`
-	Initiated time.Time        `json:"initiated"`
-	Owner     string           `json:"owner,omitempty"` // optional, auth principal
-	MinPartSz int64            `json:"min_part_size"`   // default 5MiB
-	MaxParts  int              `json:"max_parts"`       // default 10000
-	Parts     map[int]PartMeta `json:"-"`               // Not persisted, populated on-demand
+	UploadID    string            `json:"upload_id"`
+	Bucket      string            `json:"bucket"`
+	Key         string            `json:"key"`
+	Initiated   time.Time         `json:"initiated"`
+	Owner       string            `json:"owner,omitempty"` // optional, auth principal
+	MinPartSz   int64             `json:"min_part_size"`   // default 5MiB
+	MaxParts    int               `json:"max_parts"`       // default 10000
+	ContentType string            `json:"content_type,omitempty"`
+	Metadata    map[string]string `json:"metadata,omitempty"`
+	Parts       map[int]PartMeta  `json:"-"` // Not persisted, populated on-demand
 }
 
 // MultiPartStore groups storage backends used for multipart uploads.
@@ -114,16 +118,19 @@ func NewMultiPartStore(logger log.Logger, c *Client) (*MultiPartStore, error) {
 }
 
 // InitMultipartUpload creates and persists a new multipart upload session
-// for the given bucket/key and uploadID.
-func (m *MultiPartStore) InitMultipartUpload(ctx context.Context, bucket string, key string, uploadID string) error {
+// for the given bucket/key and uploadID. The content type and metadata are
+// applied to the object when the upload is completed.
+func (m *MultiPartStore) InitMultipartUpload(ctx context.Context, bucket string, key string, uploadID string, contentType string, metadata map[string]string) error {
 	logging.Info(m.logger, "msg", fmt.Sprintf("Init multipart upload: [%s/%s]", bucket, key))
 	meta := UploadMeta{
-		UploadID:  uploadID,
-		Bucket:    bucket,
-		Key:       key,
-		Initiated: time.Now().UTC(),
-		MinPartSz: 5 * 1024 * 1024,
-		MaxParts:  10000,
+		UploadID:    uploadID,
+		Bucket:      bucket,
+		Key:         key,
+		Initiated:   time.Now().UTC(),
+		MinPartSz:   5 * 1024 * 1024,
+		MaxParts:    10000,
+		ContentType: contentType,
+		Metadata:    metadata,
 	}
 
 	return m.saveUploadMeta(ctx, meta)
@@ -320,7 +327,13 @@ func (m *MultiPartStore) CompleteMultipartUpload(ctx context.Context, bucket str
 		}
 		return "", err
 	}
-	_, err = os.Put(ctx, jetstream.ObjectMeta{Name: key}, pr)
+	_, err = os.Put(ctx, jetstream.ObjectMeta{
+		Name:     key,
+		Metadata: meta.Metadata,
+		Headers: nats.Header{
+			"Content-Type": []string{meta.ContentType},
+		},
+	}, pr)
 	if err != nil {
 		logging.Error(m.logger, "msg", "Error at CompleteMultipartUpload", "err", err)
 		return "", err

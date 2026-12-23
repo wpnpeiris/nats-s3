@@ -74,7 +74,7 @@ func TestMultiPartStore_InitMultipartUpload(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := mps.InitMultipartUpload(context.Background(), tt.bucket, tt.key, tt.uploadID)
+			err := mps.InitMultipartUpload(context.Background(), tt.bucket, tt.key, tt.uploadID, "", nil)
 
 			if tt.wantErr {
 				if err == nil {
@@ -162,7 +162,7 @@ func TestMultiPartStore_UploadPart(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			// Initialize upload if not done yet
 			if !initializedUploads[tt.uploadID] {
-				err := mps.InitMultipartUpload(context.Background(), tt.bucket, tt.key, tt.uploadID)
+				err := mps.InitMultipartUpload(context.Background(), tt.bucket, tt.key, tt.uploadID, "", nil)
 				if err != nil {
 					t.Fatalf("failed to init multipart upload: %v", err)
 				}
@@ -252,7 +252,7 @@ func TestMultiPartStore_ListParts(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			// Initialize upload if uploadParts is not nil
 			if tt.uploadParts != nil {
-				err := mps.InitMultipartUpload(context.Background(), tt.bucket, tt.key, tt.uploadID)
+				err := mps.InitMultipartUpload(context.Background(), tt.bucket, tt.key, tt.uploadID, "", nil)
 				if err != nil {
 					t.Fatalf("failed to init multipart upload: %v", err)
 				}
@@ -343,7 +343,7 @@ func TestMultiPartStore_AbortMultipartUpload(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			// Initialize upload if uploadParts is not nil
 			if tt.uploadParts != nil {
-				err := mps.InitMultipartUpload(context.Background(), tt.bucket, tt.key, tt.uploadID)
+				err := mps.InitMultipartUpload(context.Background(), tt.bucket, tt.key, tt.uploadID, "", nil)
 				if err != nil {
 					t.Fatalf("failed to init multipart upload: %v", err)
 				}
@@ -455,7 +455,7 @@ func TestMultiPartStore_c(t *testing.T) {
 
 			// Initialize upload if uploadParts is not nil
 			if tt.uploadParts != nil {
-				err := mps.InitMultipartUpload(context.Background(), tt.bucket, tt.key, tt.uploadID)
+				err := mps.InitMultipartUpload(context.Background(), tt.bucket, tt.key, tt.uploadID, "", nil)
 				if err != nil {
 					t.Fatalf("failed to init multipart upload: %v", err)
 				}
@@ -527,7 +527,7 @@ func TestMultiPartStore_ConcurrentUploads(t *testing.T) {
 					uploadID := string(rune('A' + uploadNum))
 
 					// Initialize upload
-					err := mps.InitMultipartUpload(context.Background(), bucket, key, uploadID)
+					err := mps.InitMultipartUpload(context.Background(), bucket, key, uploadID, "", nil)
 					if err != nil {
 						t.Errorf("failed to init upload %d: %v", uploadNum, err)
 						done <- false
@@ -584,7 +584,7 @@ func TestMultiPartStore_ContextCancellation(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// Initialize upload
-			err := mps.InitMultipartUpload(context.Background(), tt.bucket, tt.key, tt.uploadID)
+			err := mps.InitMultipartUpload(context.Background(), tt.bucket, tt.key, tt.uploadID, "", nil)
 			if err != nil {
 				t.Fatalf("failed to init multipart upload: %v", err)
 			}
