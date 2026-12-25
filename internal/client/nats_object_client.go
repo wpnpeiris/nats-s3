@@ -169,8 +169,10 @@ func (c *NatsObjectClient) GetObjectInfo(ctx context.Context, bucket string, key
 	return obj, err
 }
 
-// GetObject retrieves an object's metadata and bytes.
-func (c *NatsObjectClient) GetObject(ctx context.Context, bucket string, key string) (*jetstream.ObjectInfo, []byte, error) {
+// GetObject retrieves an object's metadata and a reader that streams its content.
+// Both come from the same metadata lookup, so they always describe the same
+// version of the object. The caller must close the reader.
+func (c *NatsObjectClient) GetObject(ctx context.Context, bucket string, key string) (*jetstream.ObjectInfo, io.ReadCloser, error) {
 	logging.Info(c.logger, "msg", fmt.Sprintf("Get object : [%s/%s]", bucket, key))
 	js, err := c.client.Jetstream()
 	if err != nil {
@@ -193,12 +195,18 @@ func (c *NatsObjectClient) GetObject(ctx context.Context, bucket string, key str
 		}
 		return nil, nil, err
 	}
-	res, err := os.GetBytes(ctx, key)
+	if info.Opts != nil && info.Opts.Link != nil {
+		if info.Opts.Link.Name == "" {
+			return nil, nil, jetstream.ErrCantGetBucket
+		}
+		return c.GetObject(ctx, info.Opts.Link.Bucket, info.Opts.Link.Name)
+	}
+	reader, err := newObjectReader(ctx, js, info)
 	if err != nil {
 		logging.Error(c.logger, "msg", "Error at GetObject", "err", err)
 		return nil, nil, err
 	}
-	return info, res, nil
+	return info, reader, nil
 }
 
 // ListBuckets returns a channel of object store statuses for all buckets.

@@ -33,7 +33,7 @@ NATS-S3 brings S3 API compatibility to NATS JetStream Object Store, enabling exi
 
 - **Presigned URLs** — Supports time-limited, pre-authenticated URLs for accessing objects without directly sharing credentials.
 
-- **S3 Object Metadata & Range Requests** — Supports object metadata, custom HTTP headers, partial object downloads using HTTP range requests, and prefix-based object listing.
+- **S3 Object Metadata & Range Requests** — Supports object metadata, custom HTTP headers, partial object downloads using HTTP range requests, and prefix-based object listing. Downloads are streamed, so memory use does not grow with the object size. A range is reached by reading the object from its start.
 
 - **Powered by NATS JetStream** — Uses NATS JetStream Object Store as the underlying storage backend, leveraging its existing persistence and replication capabilities.
 
